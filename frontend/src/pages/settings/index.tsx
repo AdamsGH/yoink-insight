@@ -7,6 +7,7 @@ import CredentialInput from '@insight/components/CredentialInput'
 import { credentialField, KEEP_CREDENTIAL, type CredentialEdit } from '@insight/api/credentials'
 import { insightApi, type ByokConfig, type InsightSettings, type InsightSettingsPatch, type TldrAlias, type TldrAliasInput } from '@insight/api/insight'
 import ByokCard from './ByokCard'
+import { aliasTags } from './aliasTags'
 import GithubLoginDialog from './GithubLoginDialog'
 import GithubWriteCard from './GithubWriteCard'
 import { MarkdownBody, PageContainer } from '@app'
@@ -46,45 +47,33 @@ const BUILTIN_ALIAS_DEFS: BuiltinAliasDef[] = [
 // ---- Tag input ----
 
 function TagInput({
-  tags,
+  value,
   onChange,
   placeholder,
   autoFocus,
 }: {
-  tags: string[]
-  onChange: (tags: string[]) => void
+  value: string
+  onChange: (value: string) => void
   placeholder?: string
   autoFocus?: boolean
 }) {
-  const [input, setInput] = useState('')
+  const start = value.lastIndexOf(',') + 1
+  const tags = aliasTags(value.slice(0, start))
+  const input = value.slice(start)
   const inputRef = useRef<HTMLInputElement>(null)
 
-  const commit = (raw: string) => {
-    const tag = raw.trim().toLowerCase()
-    if (tag && !tags.includes(tag)) onChange([...tags, tag])
-    setInput('')
-  }
-
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === ',' || e.key === 'Enter') {
+    if (e.nativeEvent.isComposing) return
+    if (e.key === 'Enter') {
       e.preventDefault()
-      commit(input)
+      onChange([...aliasTags(value), ''].join(','))
     } else if (e.key === 'Backspace' && !input && tags.length > 0) {
-      onChange(tags.slice(0, -1))
-    }
-  }
-
-  const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const val = e.target.value
-    if (val.endsWith(',')) {
-      commit(val.slice(0, -1))
-    } else {
-      setInput(val)
+      onChange([...tags.slice(0, -1), ''].join(','))
     }
   }
 
   const remove = (tag: string) => {
-    onChange(tags.filter(t => t !== tag))
+    onChange([...tags.filter(t => t !== tag), input].join(','))
     inputRef.current?.focus()
   }
 
@@ -111,7 +100,7 @@ function TagInput({
       <input
         ref={inputRef}
         value={input}
-        onChange={handleChange}
+        onChange={e => onChange([...tags, e.target.value].join(','))}
         onKeyDown={handleKeyDown}
         placeholder={tags.length === 0 ? placeholder : ''}
         autoFocus={autoFocus}
@@ -137,19 +126,21 @@ function AliasDialog({
   onSubmit: (body: TldrAliasInput) => Promise<void>
 }) {
   const { t } = useTranslation()
-  const [tags, setTags] = useState<string[]>([])
-  const [domains, setDomains] = useState<string[]>([])
+  const [aliasText, setAliasText] = useState('')
+  const [domainText, setDomainText] = useState('')
   const [prompt, setPrompt] = useState('')
   const [saving, setSaving] = useState(false)
 
   useEffect(() => {
     if (open) {
-      setTags(initial?.aliases ? initial.aliases.split(',').map(s => s.trim()).filter(Boolean) : [])
-      setDomains(initial?.domains ? initial.domains.split(',').map(s => s.trim()).filter(Boolean) : [])
+      setAliasText(initial?.aliases ? initial.aliases + ',' : '')
+      setDomainText(initial?.domains ? initial.domains + ',' : '')
       setPrompt(initial?.prompt ?? '')
     }
   }, [open, initial])
 
+  const tags = aliasTags(aliasText)
+  const domains = aliasTags(domainText)
   const builtinConflicts = tags.filter(tag => BUILTIN_ALIASES.includes(tag))
   const canSave = tags.length > 0 && prompt.trim().length > 0 && builtinConflicts.length === 0 && !saving
 
@@ -206,8 +197,8 @@ function AliasDialog({
           <div className="space-y-1.5">
             <Label>{t('insight.alias_field', { defaultValue: 'Aliases' })}</Label>
             <TagInput
-              tags={tags}
-              onChange={setTags}
+              value={aliasText}
+              onChange={setAliasText}
               placeholder="deep, brief, tech ..."
               autoFocus={!initial}
             />
@@ -217,7 +208,7 @@ function AliasDialog({
               </p>
             )}
             <p className="text-xs text-muted-foreground">
-              {t('insight.alias_field_hint', { defaultValue: 'Type and press comma or Enter to add. Each word triggers the same prompt.' })}
+              {t('insight.alias_field_hint', { defaultValue: 'Separate aliases with a comma or Enter. Each alias runs the same prompt.' })}
             </p>
           </div>
           <Field>
@@ -232,7 +223,7 @@ function AliasDialog({
           </Field>
           <div className="space-y-1.5">
             <Label>{t('insight.alias_domains_field', { defaultValue: 'Auto-apply on domains (optional)' })}</Label>
-            <TagInput tags={domains} onChange={setDomains} placeholder={DOMAIN_HINT} />
+            <TagInput value={domainText} onChange={setDomainText} placeholder={DOMAIN_HINT} />
             <p className="text-xs text-muted-foreground">
               {t('insight.alias_domains_hint', { defaultValue: 'Matched against host[/path]. Use * as a glob: xda-developers.com/*, *.lwn.net.' })}
             </p>
@@ -271,12 +262,13 @@ function BuiltinBindDialog({
   onDelete?: (id: number) => Promise<void>
 }) {
   const { t } = useTranslation()
-  const [domains, setDomains] = useState<string[]>([])
+  const [domainText, setDomainText] = useState('')
+  const domains = aliasTags(domainText)
   const [saving, setSaving] = useState(false)
 
   useEffect(() => {
     if (open) {
-      setDomains(existingRow?.domains ? existingRow.domains.split(',').map(s => s.trim()).filter(Boolean) : [])
+      setDomainText(existingRow?.domains ? existingRow.domains + ',' : '')
     }
   }, [open, existingRow])
 
@@ -354,7 +346,7 @@ function BuiltinBindDialog({
               distinct sections, not as one continuous wall. */}
           <div className="pt-2 space-y-2">
             <Label>{t('insight.alias_domains_field', { defaultValue: 'Auto-apply on domains' })}</Label>
-            <TagInput tags={domains} onChange={setDomains} placeholder={DOMAIN_HINT} autoFocus />
+            <TagInput value={domainText} onChange={setDomainText} placeholder={DOMAIN_HINT} autoFocus />
             <p className="text-xs text-muted-foreground">
               {t('insight.alias_domains_hint', { defaultValue: 'Matched against host[/path]. Use * as a glob: xda-developers.com/*, *.lwn.net.' })}
             </p>
